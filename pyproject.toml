@@ -1,0 +1,9 @@
+[project]
+name = "bigdata-project"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "duckdb>=2.0.1",
+    "pandas>=3.1.2",
+    "pyspark==4.1.1",
+]
