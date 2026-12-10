@@ -1,13 +1,15 @@
 """Benchmark: same volatility computation with pandas (wide CSV), DuckDB on long CSV
 and DuckDB on the silver Parquet. Run with: uv run python src/05_benchmark.py
 
-Needs data/eurofxref-hist.csv, data/silver_long.csv and data/silver_local/ (see README).
+Needs data/eurofxref-hist.csv and the silver Parquet synced locally:
+aws s3 sync s3://$KUBERNETES_NAMESPACE/silver/eurofxref/ data/silver_local/ --exclude "_SUCCESS"
 """
 import time
 
 import duckdb
 import numpy as np
 import pandas as pd
+import os
 
 WIDE_CSV = "data/eurofxref-hist.csv"
 LONG_CSV = "data/silver_long.csv"
@@ -63,7 +65,9 @@ def timed(label, fn):
 
 
 if __name__ == "__main__":
+    if not os.path.exists(LONG_CSV):  # long-format CSV derived from the silver Parquet
+        duckdb.sql(
+            f"COPY (SELECT date, currency, rate FROM read_parquet('{PARQUET}', "
+            f"hive_partitioning=false)) TO '{LONG_CSV}' (HEADER, DELIMITER ',')"
+        )
     timed("pandas, wide CSV", pandas_wide_csv)
-    timed("DuckDB, long CSV", lambda: duckdb_query(f"read_csv('{LONG_CSV}')"))
-    timed("DuckDB, silver Parquet",
-          lambda: duckdb_query(f"read_parquet('{PARQUET}', hive_partitioning=false)"))
