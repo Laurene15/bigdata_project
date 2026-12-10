@@ -3,6 +3,10 @@
 Reads  s3a://<namespace>/silver/eurofxref/
 Writes s3a://<namespace>/gold/volatility_by_currency_year/ (Parquet, overwrite)
 
+Returns computed across a gap longer than MAX_GAP_DAYS (e.g. a currency that
+stopped being published and came back years later) are discarded, otherwise
+a single multi-year jump would dominate the volatility of the whole year.
+
 Run with: spark-submit src/03_silver_to_gold.py
 """
 import math
@@ -18,6 +22,7 @@ SILVER_PATH = f"s3a://{NAMESPACE}/silver/eurofxref/"
 GOLD_PATH = f"s3a://{NAMESPACE}/gold/volatility_by_currency_year/"
 
 TRADING_DAYS = 252
+MAX_GAP_DAYS = 10
 
 
 def build_spark() -> SparkSession:
@@ -46,18 +51,28 @@ def main() -> None:
         F.col("currency"),
         F.col("rate").cast("double").alias("rate"),
     )
-    n_silver = silver.count()
-    print(f"Silver rows read: {n_silver}")
+    print(f"Silver rows read: {silver.count()}")
 
-    # Daily log return: ln(rate_t / rate_{t-1}), per currency, ordered by date.
-    # The window spans year boundaries, so the first trading day of a year
-    # uses the last rate of the previous year.
+    # Consecutive observations per currency: previous rate, previous date, gap.
     w = Window.partitionBy("currency").orderBy("date")
-    returns = (
+    pairs = (
         silver.withColumn("prev_rate", F.lag("rate").over(w))
+        .withColumn("prev_date", F.lag("date").over(w))
+        .filter(F.col("prev_rate").isNotNull())
+        .withColumn("gap_days", F.datediff("date", "prev_date"))
         .withColumn("log_return", F.log(F.col("rate") / F.col("prev_rate")))
-        .filter(F.col("log_return").isNotNull())
-        .withColumn("year", F.year("date"))
+    )
+
+    n_pairs = pairs.count()
+    gaps = pairs.filter(F.col("gap_days") > MAX_GAP_DAYS)
+    n_gaps = gaps.count()
+    print(f"Consecutive pairs: {n_pairs}, discarded (gap > {MAX_GAP_DAYS} days): {n_gaps}")
+    gaps.select(
+        "currency", "prev_date", "date", "gap_days", "prev_rate", "rate", "log_return"
+    ).orderBy("currency", "date").show(20, truncate=False)
+
+    returns = pairs.filter(F.col("gap_days") <= MAX_GAP_DAYS).withColumn(
+        "year", F.year("date")
     )
 
     gold = (
