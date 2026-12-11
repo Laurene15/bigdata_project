@@ -1,0 +1,49 @@
+# Optional bonus: run the silver -> gold Spark job (src/03_silver_to_gold.py) as a Kubernetes Job.
+# Prerequisites (created from the terminal, never stored in Git):
+#   Secret    gold-s3-creds : S3 credentials and endpoint
+#   ConfigMap gold-script   : the Python script, mounted in /app
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gold-job
+  labels:
+    app: bigdata-project
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: bigdata-project
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: spark
+          image: inseefrlab/onyxia-vscode-pyspark:py3.14.7-spark4.3.0
+          command: ["/bin/bash", "-c"]
+          args:
+            - >-
+              spark-submit --master "local[*]" --driver-memory 1g
+              --conf spark.sql.shuffle.partitions=8
+              /app/03_silver_to_gold.py
+          env:
+            - name: KUBERNETES_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          envFrom:
+            - secretRef:
+                name: gold-s3-creds
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "400Mi"
+            limits:
+              cpu: "1000m"
+              memory: "2Gi"
+          volumeMounts:
+            - name: script
+              mountPath: /app
+      volumes:
+        - name: script
+          configMap:
+            name: gold-script
