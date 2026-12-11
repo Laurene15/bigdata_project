@@ -61,6 +61,11 @@ uv run python src/04_verify.py
 # 7. Optional benchmark (pandas vs DuckDB CSV vs DuckDB Parquet)
 aws s3 sync s3://$KUBERNETES_NAMESPACE/silver/eurofxref/ data/silver_local/ --exclude "_SUCCESS" --endpoint-url https://$AWS_S3_ENDPOINT
 uv run python src/05_benchmark.py
+
+# 8. Optional: run the gold job as a Kubernetes Job (S3 credentials in a Secret, never in Git)
+kubectl create secret generic gold-s3-creds --from-literal=AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" --from-literal=AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" --from-literal=AWS_SESSION_TOKEN="$AWS_SESSION_TOKEN" --from-literal=AWS_S3_ENDPOINT="$AWS_S3_ENDPOINT"
+kubectl create configmap gold-script --from-file=03_silver_to_gold.py=src/03_silver_to_gold.py
+kubectl apply -f k8s/job-gold.yaml && kubectl wait --for=condition=complete job/gold-job --timeout=600s && kubectl logs job/gold-job
 ```
 
 `2>/dev/null` only hides the Spark logs; remove it to debug.
@@ -68,8 +73,3 @@ uv run python src/05_benchmark.py
 Restart: every step overwrites its output, so any step can be rerun on its own, in order. On a `403`, `ExpiredToken` or `InvalidAccessKeyId` error, the S3 credentials have expired: restart the Onyxia service (files in `~/work` are kept) and rerun the failed step. If Spark stops with "Spark context stopped while waiting for backend", keep `--master "local[*]"`.
 
 Evidence: `evidence/01` to `07` follow the pipeline steps, `08` and `09` the benchmark, `10` the Kubernetes Job.
-
-# 8. Optional: run the gold job as a Kubernetes Job (S3 credentials in a Secret, never in Git)
-kubectl create secret generic gold-s3-creds --from-literal=AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" --from-literal=AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" --from-literal=AWS_SESSION_TOKEN="$AWS_SESSION_TOKEN" --from-literal=AWS_S3_ENDPOINT="$AWS_S3_ENDPOINT"
-kubectl create configmap gold-script --from-file=03_silver_to_gold.py=src/03_silver_to_gold.py
-kubectl apply -f k8s/job-gold.yaml && kubectl wait --for=condition=complete job/gold-job --timeout=600s && kubectl logs job/gold-job
